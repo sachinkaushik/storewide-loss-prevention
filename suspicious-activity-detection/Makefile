@@ -40,7 +40,7 @@ COMPOSE_ALL := $(if $(wildcard $(CAMERAS_OVERRIDE)),$(COMPOSE_ALL) -f $(CAMERAS_
 ENABLE_UI ?= true
 
 # Select exactly one application scenario at runtime.
-# Valid values: retail, kitchen.
+# Valid values: any folder under configs/usecase/ (see `make new-use-case`).
 USE_CASE ?= retail
 USE_CASE_LOWER := $(shell echo $(USE_CASE) | tr A-Z a-z)
 USECASE_DIR := configs/usecase/$(USE_CASE_LOWER)
@@ -121,12 +121,10 @@ validate-device:
 
 .PHONY: validate-use-case
 validate-use-case:
-	@if [ "$(USE_CASE_LOWER)" != "retail" ] && [ "$(USE_CASE_LOWER)" != "kitchen" ]; then \
-		echo "\033[1;31mERROR: Invalid USE_CASE='$(USE_CASE)'. Use one of: retail, kitchen.\033[0m"; \
-		exit 1; \
-	fi
 	@if [ ! -d "$(USECASE_DIR)" ]; then \
-		echo "\033[1;31mERROR: Missing use case config directory: $(USECASE_DIR).\033[0m"; \
+		echo "\033[1;31mERROR: Unknown USE_CASE='$(USE_CASE)'. Available:\033[0m"; \
+		ls -1 configs/usecase | sed 's/^/  - /'; \
+		echo "Create it with: make new-use-case NAME=$(USE_CASE_LOWER) FROM=<existing use case>"; \
 		exit 1; \
 	fi
 	@for f in scene-config.yaml rules.yaml patterns.yaml alert-config.yaml; do \
@@ -139,6 +137,23 @@ validate-use-case:
 .PHONY: select-use-case
 select-use-case: validate-use-case
 	@echo "  ✓ selected USE_CASE=$(USE_CASE_LOWER) from $(USECASE_DIR)"
+
+# Scaffold a use case: make new-use-case NAME=bakery [FROM=kitchen] [VIDEO=/path/clip.mp4]
+FROM ?= retail
+.PHONY: new-use-case
+new-use-case:
+	@if [ -z "$(NAME)" ]; then echo "Usage: make new-use-case NAME=<name> [FROM=<existing>] [VIDEO=<file.mp4>]"; exit 1; fi
+	@python3 scripts/usecase.py new "$(NAME)" --from "$(FROM)" $(if $(VIDEO),--video "$(VIDEO)")
+
+.PHONY: check-use-case
+check-use-case: validate-use-case
+	@python3 scripts/usecase.py build-scene $(USE_CASE_LOWER)
+	@python3 scripts/usecase.py check $(USE_CASE_LOWER)
+
+# Copy the use case's own scene zip (if any) to where SceneScape imports it from.
+.PHONY: stage-use-case
+stage-use-case: check-use-case
+	@python3 scripts/usecase.py stage $(USE_CASE_LOWER)
 
 
 # ---- Submodules ----
@@ -188,7 +203,7 @@ up:
 	@echo "=== SEARCH_ONLY=true → starting standalone search stack only (SceneScape + LP skipped) ==="
 	@$(MAKE) run-search
 else
-up: validate-device download-sample-data
+up: validate-device stage-use-case download-sample-data
 	@ZONE_CONFIG="$(abspath $(USECASE_ZONE_CONFIG))" $(MAKE) -C $(SCENESCAPE_DIR) APP_DIR=$(CURDIR) RESOURCE_CONFIG=$(RESOURCE_CONFIG) init init-sample-data download-models init-volumes
 	@$(MAKE) patch-device
 	@mkdir -p $(RESULTS_PATH) $(RESULTS_PATH)/ba $(RESULTS_PATH)/swlp
@@ -320,9 +335,14 @@ down-scenescape:
 	@$(MAKE) -C $(SCENESCAPE_DIR) APP_DIR=$(CURDIR) down
 	@-docker volume rm storewide-lp_vol-db storewide-lp_vol-migrations 2>/dev/null || true
 
+# Save the running scene into the use-case folder and sync its camera/zone names.
+SCENESCAPE_HOST_URL ?= https://localhost
 .PHONY: export-scene
-export-scene:
-	@$(MAKE) -C $(SCENESCAPE_DIR) APP_DIR=$(CURDIR) export-scene
+export-scene: gen-zone-config
+	@ZONE_CONFIG="$(abspath $(USECASE_ZONE_CONFIG))" SCENE_ZIP_DIR="$(abspath $(USECASE_DIR))" SCENESCAPE_URL="$(SCENESCAPE_HOST_URL)" \
+		$(MAKE) -C $(SCENESCAPE_DIR) APP_DIR=$(CURDIR) export-scene
+	@python3 scripts/usecase.py sync-scene $(USE_CASE_LOWER)
+	@$(MAKE) gen-zone-config
 
 .PHONY: logs
 logs:

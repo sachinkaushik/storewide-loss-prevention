@@ -47,7 +47,7 @@ def _newest(activities: list[Activity], limit: int) -> list[Activity]:
     return activities[-limit:]
 
 
-_USE_CASES = {"retail", "kitchen"}
+_USE_CASES = {"retail", "kitchen", _settings.use_case}
 
 
 def _validate_filters(

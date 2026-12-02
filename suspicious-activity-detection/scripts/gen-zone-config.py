@@ -56,11 +56,13 @@ def build_zone_config(data: dict) -> dict:
 
     cameras = []
     for name in camera_names:
+        # A video placed in the use-case folder wins over the configured URL.
+        local_video = (SCENE_CONFIG.parent / f"{name}.mp4").resolve()
         cameras.append(
             {
                 "name": name,
                 "video": f"{name}.mp4",
-                "video_url": sample_urls.get(name, ""),
+                "video_url": f"file://{local_video}" if local_video.is_file() else sample_urls.get(name, ""),
                 "fps": fps,
             }
         )

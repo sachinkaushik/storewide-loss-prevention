@@ -32,7 +32,7 @@ if [ -z "${APP_DIR}" ]; then
 fi
 
 APP_DIR="$(cd "${APP_DIR}" && pwd)"
-ZONE_CONFIG="${APP_DIR}/configs/zone_config.json"
+ZONE_CONFIG="${ZONE_CONFIG:-${APP_DIR}/configs/zone_config.json}"
 ENV_FILE="${APP_DIR}/docker/.env"
 
 RED='\033[0;31m'
@@ -95,14 +95,14 @@ if [ -z "${SUPASS}" ]; then
 fi
 
 # ---- Scenescape API connection ----
-SCENESCAPE_URL="${API_BASE_URL}"
+SCENESCAPE_URL="${SCENESCAPE_URL:-${API_BASE_URL}}"
 CA_CERT="${SCENESCAPE_DIR}/secrets/certs/scenescape-ca.pem"
 CURL_TLS_FLAGS="-k"
 if [ -f "${CA_CERT}" ]; then
     CURL_TLS_FLAGS="-k --cacert ${CA_CERT}"
 fi
 
-OUTPUT_DIR="${SCENESCAPE_DIR}/webserver"
+OUTPUT_DIR="${SCENE_ZIP_DIR:-${SCENESCAPE_DIR}/webserver}"
 WORK_DIR=$(mktemp -d)
 trap "rm -rf ${WORK_DIR}" EXIT
 
@@ -257,10 +257,18 @@ if [ -n "${MAP_URL}" ]; then
         *)     FULL_MAP_URL="${SCENESCAPE_URL}${MAP_URL}" ;;
     esac
 
-    curl -s ${CURL_TLS_FLAGS} \
+    curl -sf ${CURL_TLS_FLAGS} --noproxy '*' \
         -H "Authorization: token ${TOKEN}" \
         -o "${MAP_IMAGE}" \
-        "${FULL_MAP_URL}" 2>/dev/null
+        "${FULL_MAP_URL}" 2>/dev/null || rm -f "${MAP_IMAGE}"
+
+    # /media rejects API tokens on SceneScape 2026.3; read the file from the web container instead.
+    if [ ! -s "${MAP_IMAGE}" ]; then
+        WEB_CONTAINER=$(docker ps --filter label=com.docker.compose.service=web --format '{{.ID}}' 2>/dev/null | head -n1)
+        if [ -n "${WEB_CONTAINER}" ]; then
+            docker cp "${WEB_CONTAINER}:/workspace/media/$(basename "${MAP_URL}")" "${MAP_IMAGE}" >/dev/null 2>&1 || true
+        fi
+    fi
 
     if [ -f "${MAP_IMAGE}" ] && [ -s "${MAP_IMAGE}" ]; then
         echo "  Downloaded map image ($(du -h "${MAP_IMAGE}" | cut -f1))"
@@ -299,6 +307,7 @@ echo -e "${YELLOW}[4/4] Creating zip file...${NC}"
 if [ -f "${OUTPUT_DIR}/${SCENE_ZIP}" ]; then
     echo "  Backing up existing ${SCENE_ZIP} → ${SCENE_ZIP}.bak"
     cp "${OUTPUT_DIR}/${SCENE_ZIP}" "${OUTPUT_DIR}/${SCENE_ZIP}.bak"
+    rm -f "${OUTPUT_DIR}/${SCENE_ZIP}"
 fi
 
 cd "${WORK_DIR}"
